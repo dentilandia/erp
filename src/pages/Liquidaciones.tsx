@@ -1677,9 +1677,26 @@ function LiquidacionLaboratorios({ mes, sedeId }: { mes: string; sedeId: string 
     return f.valor_factura >= umbralRetencionLab(fechaUmbral) ? f.valor_factura * PCT_RETENCION_LAB : 0;
   }
 
+  // Orden fijo de la liquidación: por laboratorio (proveedor) y, dentro de
+  // cada uno, por consecutivo de factura de menor a mayor — automático, no
+  // depende del orden en que llegaron de la base de datos.
+  function numeroConsecutivo(f: string | null): number {
+    if (!f) return Number.POSITIVE_INFINITY;
+    const m = f.match(/\d+/);
+    return m ? Number(m[0]) : Number.POSITIVE_INFINITY;
+  }
+
+  const filasOrdenadas = useMemo(() => {
+    return [...filas].sort((a, b) => {
+      const labCmp = a.laboratorio.localeCompare(b.laboratorio, "es");
+      if (labCmp !== 0) return labCmp;
+      return numeroConsecutivo(a.factura_numero) - numeroConsecutivo(b.factura_numero);
+    });
+  }, [filas]);
+
   const totalesPorLab = useMemo(() => {
     const t: Record<string, { nombre: string; facturado: number; retencion: number }> = {};
-    for (const f of filas) {
+    for (const f of filasOrdenadas) {
       t[f.laboratorioId] = t[f.laboratorioId] ?? { nombre: f.laboratorio, facturado: 0, retencion: 0 };
       t[f.laboratorioId].facturado += f.valor_factura;
       t[f.laboratorioId].retencion += retencionDe(f);
@@ -1692,7 +1709,7 @@ function LiquidacionLaboratorios({ mes, sedeId }: { mes: string; sedeId: string 
       }
     }
     return t;
-  }, [filas, conceptosPorLab, laboratorios]);
+  }, [filasOrdenadas, conceptosPorLab, laboratorios]);
 
   function totalConceptosDe(laboratorioId: string): number {
     return (conceptosPorLab[laboratorioId] ?? []).reduce((a, c) => a + c.valor, 0);
@@ -1712,7 +1729,7 @@ function LiquidacionLaboratorios({ mes, sedeId }: { mes: string; sedeId: string 
     const labIds = laboratorioId ? [laboratorioId] : Object.keys(totalesPorLab);
     const seccionLab = (labId: string): string => {
       const t = totalesPorLab[labId] ?? { nombre: laboratorios.find((l) => l.id === labId)?.nombre ?? "—", facturado: 0, retencion: 0 };
-      const filasLab = filas.filter((f) => f.laboratorioId === labId && !esDuplicadoEnCero(f));
+      const filasLab = filasOrdenadas.filter((f) => f.laboratorioId === labId && !esDuplicadoEnCero(f));
       const filasHtml = filasLab
         .map((f) => {
           const ret = retencionDe(f);
@@ -1845,7 +1862,7 @@ function LiquidacionLaboratorios({ mes, sedeId }: { mes: string; sedeId: string 
             </tr>
           </thead>
           <tbody>
-            {filas.map((f) => {
+            {filasOrdenadas.map((f) => {
               const ret = retencionDe(f);
               return (
                 <tr key={f.id} className="border-t border-gray-100">
@@ -1864,7 +1881,7 @@ function LiquidacionLaboratorios({ mes, sedeId }: { mes: string; sedeId: string 
                 </tr>
               );
             })}
-            {filas.length === 0 && (
+            {filasOrdenadas.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-3 py-4 text-center text-gray-400">
                   Sin facturas de laboratorio en este período.
