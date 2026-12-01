@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Plus, Trash2, Download, FileText } from "lucide-react";
+import { Plus, Trash2, Download, FileText, Pencil, Check, X } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { fmtCOP, mesActual, today } from "../../lib/format";
 import type { Sede, CajaMenorPeriodo, CajaMenorMovimiento } from "../../lib/types";
@@ -27,6 +27,15 @@ export function CajaMenor() {
   const [concepto, setConcepto] = useState("");
   const [valorFactura, setValorFactura] = useState("");
   const [guardando, setGuardando] = useState(false);
+
+  const [editandoId, setEditandoId] = useState<string | null>(null);
+  const [editFecha, setEditFecha] = useState("");
+  const [editFacturaNumero, setEditFacturaNumero] = useState("");
+  const [editNitCedula, setEditNitCedula] = useState("");
+  const [editPagadoA, setEditPagadoA] = useState("");
+  const [editConcepto, setEditConcepto] = useState("");
+  const [editValorFactura, setEditValorFactura] = useState("");
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
 
   async function cargar() {
     setCargando(true);
@@ -146,6 +155,42 @@ export function CajaMenor() {
       window.alert(`No se pudo eliminar: ${errorDelete.message}`);
       return;
     }
+    cargar();
+  }
+
+  function iniciarEdicion(m: CajaMenorMovimiento) {
+    setEditandoId(m.id);
+    setEditFecha(m.fecha);
+    setEditFacturaNumero(m.factura_numero ?? "");
+    setEditNitCedula(m.nit_cedula ?? "");
+    setEditPagadoA(m.pagado_a);
+    setEditConcepto(m.concepto);
+    setEditValorFactura(String(m.valor_factura));
+  }
+
+  function cancelarEdicion() {
+    setEditandoId(null);
+  }
+
+  async function guardarEdicion(id: string) {
+    setGuardandoEdicion(true);
+    const { error: errorUpd } = await supabase
+      .from("caja_menor_movimientos")
+      .update({
+        fecha: editFecha,
+        factura_numero: editFacturaNumero.trim(),
+        nit_cedula: editNitCedula.trim(),
+        pagado_a: editPagadoA.trim(),
+        concepto: editConcepto.trim(),
+        valor_factura: Number(editValorFactura) || 0,
+      })
+      .eq("id", id);
+    setGuardandoEdicion(false);
+    if (errorUpd) {
+      window.alert(`No se pudo guardar: ${errorUpd.message}`);
+      return;
+    }
+    setEditandoId(null);
     cargar();
   }
 
@@ -330,21 +375,90 @@ export function CajaMenor() {
             </tr>
           </thead>
           <tbody>
-            {movimientos.map((m) => (
-              <tr key={m.id} className="border-t border-gray-100">
-                <td className="px-3 py-2">{m.fecha}</td>
-                <td className="px-3 py-2">{m.factura_numero ?? "—"}</td>
-                <td className="px-3 py-2">{m.nit_cedula ?? "—"}</td>
-                <td className="px-3 py-2">{m.pagado_a}</td>
-                <td className="px-3 py-2">{m.concepto}</td>
-                <td className="px-3 py-2 text-right font-medium">{fmtCOP(m.valor_factura)}</td>
-                <td className="px-3 py-2 text-right">
-                  <button onClick={() => eliminarMovimiento(m.id)} className="text-gray-300 hover:text-red-500">
-                    <Trash2 size={14} />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {movimientos.map((m) =>
+              editandoId === m.id ? (
+                <tr key={m.id} className="border-t border-gray-100 bg-amber-50/40">
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="date"
+                      value={editFecha}
+                      onChange={(e) => setEditFecha(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      value={editFacturaNumero}
+                      onChange={(e) => setEditFacturaNumero(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      value={editNitCedula}
+                      onChange={(e) => setEditNitCedula(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      value={editPagadoA}
+                      onChange={(e) => setEditPagadoA(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      value={editConcepto}
+                      onChange={(e) => setEditConcepto(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="number"
+                      value={editValorFactura}
+                      onChange={(e) => setEditValorFactura(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-2 py-1 text-sm text-right"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => guardarEdicion(m.id)}
+                        disabled={guardandoEdicion}
+                        className="text-[var(--acento)] hover:text-emerald-700 disabled:opacity-40"
+                        title="Guardar"
+                      >
+                        <Check size={16} />
+                      </button>
+                      <button onClick={cancelarEdicion} className="text-gray-300 hover:text-gray-500" title="Cancelar">
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                <tr key={m.id} className="border-t border-gray-100">
+                  <td className="px-3 py-2">{m.fecha}</td>
+                  <td className="px-3 py-2">{m.factura_numero ?? "—"}</td>
+                  <td className="px-3 py-2">{m.nit_cedula ?? "—"}</td>
+                  <td className="px-3 py-2">{m.pagado_a}</td>
+                  <td className="px-3 py-2">{m.concepto}</td>
+                  <td className="px-3 py-2 text-right font-medium">{fmtCOP(m.valor_factura)}</td>
+                  <td className="px-3 py-2 text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <button onClick={() => iniciarEdicion(m)} className="text-gray-300 hover:text-[var(--acento)]" title="Editar">
+                        <Pencil size={14} />
+                      </button>
+                      <button onClick={() => eliminarMovimiento(m.id)} className="text-gray-300 hover:text-red-500" title="Eliminar">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ),
+            )}
             {movimientos.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-3 py-4 text-center text-gray-400">
