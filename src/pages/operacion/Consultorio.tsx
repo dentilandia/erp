@@ -72,6 +72,8 @@ export function Consultorio() {
   const [filtroDoctora, setFiltroDoctora] = useState("");
   const [doctoraInstalaPorOrden, setDoctoraInstalaPorOrden] = useState<Record<string, string>>({});
   const [fechaInstaladoPorOrden, setFechaInstaladoPorOrden] = useState<Record<string, string>>({});
+  const [facturaNumeroPorOrden, setFacturaNumeroPorOrden] = useState<Record<string, string>>({});
+  const [valorFacturaPorOrden, setValorFacturaPorOrden] = useState<Record<string, string>>({});
 
   const [mostrarReporteDoctora, setMostrarReporteDoctora] = useState(false);
   const [doctoraReporteId, setDoctoraReporteId] = useState("");
@@ -173,12 +175,29 @@ export function Consultorio() {
   }, [buscarInstalar, sedeActiva.id]);
 
   async function marcarInstalado(p: LabPendienteInstalar) {
+    const facturaNumero = (facturaNumeroPorOrden[p.id] ?? "").trim();
+    const valorFactura = valorFacturaPorOrden[p.id] ?? "";
+    // No se puede marcar instalado sin el consecutivo y el valor de la factura
+    // del laboratorio: si falta, se pierde el rastro para pagarle y para la
+    // liquidación de la doctora (ver caso Jerónimo Arrieta — quedó "instalado"
+    // sin esos datos y no se detectó hasta la auditoría de noviembre).
+    if (!facturaNumero || !Number(valorFactura)) {
+      window.alert("Para marcar instalado hace falta el consecutivo y el valor de la factura del laboratorio.");
+      return;
+    }
     const doctoraInstala = doctoraInstalaPorOrden[p.id] ?? p.doctora_id;
     const fechaInstalado = fechaInstaladoPorOrden[p.id] ?? today();
     // mes_liquidacion queda explícito desde ya (igual a la fecha de instalación,
     // que es cuando se le paga al laboratorio) — sigue editable después si hay
     // que corregirlo a un mes distinto.
-    const cambios: Record<string, unknown> = { estado: "instalado", fecha_instalado: fechaInstalado, mes_liquidacion: fechaInstalado };
+    const cambios: Record<string, unknown> = {
+      estado: "instalado",
+      fecha_instalado: fechaInstalado,
+      mes_liquidacion: fechaInstalado,
+      factura_numero: facturaNumero,
+      consecutivo: facturaNumero,
+      valor_factura: Number(valorFactura),
+    };
     if (doctoraInstala !== p.doctora_id) {
       if (p.tipo_servicio === "reparacion") {
         // En reparación no se divide: el pago es completo para quien instala.
@@ -189,7 +208,15 @@ export function Consultorio() {
         cambios.doctora_instala_id = doctoraInstala;
       }
     }
-    await supabase.from("lab_ordenes").update(cambios).eq("id", p.id);
+    const { error } = await supabase.from("lab_ordenes").update(cambios).eq("id", p.id);
+    if (error) {
+      window.alert(
+        error.code === "23505"
+          ? `Ya existe un registro con el número "${facturaNumero}" para ese laboratorio — usa un consecutivo distinto.`
+          : `No se pudo marcar instalado: ${error.message}`,
+      );
+      return;
+    }
     setPendientesInstalar((prev) => prev.filter((x) => x.id !== p.id));
   }
 
@@ -289,7 +316,7 @@ export function Consultorio() {
                   </span>
                 )}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <input
                   type="date"
                   value={fechaInstaladoPorOrden[p.id] ?? today()}
@@ -309,6 +336,21 @@ export function Consultorio() {
                     </option>
                   ))}
                 </select>
+                <input
+                  value={facturaNumeroPorOrden[p.id] ?? ""}
+                  onChange={(e) => setFacturaNumeroPorOrden((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                  placeholder="N° factura lab"
+                  title="Consecutivo de la factura del laboratorio (obligatorio)"
+                  className="w-24 rounded-md border border-gray-300 px-2 py-1 text-xs"
+                />
+                <input
+                  type="number"
+                  value={valorFacturaPorOrden[p.id] ?? ""}
+                  onChange={(e) => setValorFacturaPorOrden((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                  placeholder="Valor factura"
+                  title="Valor de la factura del laboratorio (obligatorio)"
+                  className="w-28 rounded-md border border-gray-300 px-2 py-1 text-xs"
+                />
                 <button
                   onClick={() => marcarInstalado(p)}
                   className="flex items-center gap-1 text-[var(--acento)] font-medium text-xs"
@@ -325,7 +367,8 @@ export function Consultorio() {
         <p className="text-xs text-gray-400 mt-2">
           El selector junto a "Instalar" ya trae la doctora que envió el aparato — cámbialo solo si quien instala es
           otra. En fabricación, si cambias la doctora, el laboratorio se reparte 50/50 entre las dos; en reparación no
-          se reparte, el pago completo pasa a quien instala.
+          se reparte, el pago completo pasa a quien instala. El consecutivo y el valor de la factura del laboratorio
+          son obligatorios para instalar — sin eso no se puede pagar al laboratorio ni liquidar a la doctora.
         </p>
         <p className="text-xs text-gray-400 mt-1">
           Diseño provisional — Tomás la va a revisar y ajustar antes del piloto.
