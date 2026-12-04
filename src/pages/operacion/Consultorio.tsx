@@ -28,6 +28,8 @@ interface LabPendienteInstalar {
   laboratorios: { nombre: string };
   doctoras: { nombre: string; color_pastel: string };
   tipo_servicio: string;
+  factura_numero: string | null;
+  valor_factura: number | null;
 }
 
 interface EnvioLab {
@@ -164,7 +166,7 @@ export function Consultorio() {
       const { data } = await supabase
         .from("lab_ordenes")
         .select(
-          "id, paciente_id, doctora_id, tipo_servicio, pacientes!inner(nombre), laboratorios(nombre), doctoras!lab_ordenes_doctora_id_fkey(nombre, color_pastel)",
+          "id, paciente_id, doctora_id, tipo_servicio, factura_numero, valor_factura, pacientes!inner(nombre), laboratorios(nombre), doctoras!lab_ordenes_doctora_id_fkey(nombre, color_pastel)",
         )
         .eq("sede_id", sedeActiva.id)
         .eq("estado", "recibido")
@@ -175,13 +177,17 @@ export function Consultorio() {
   }, [buscarInstalar, sedeActiva.id]);
 
   async function marcarInstalado(p: LabPendienteInstalar) {
-    const facturaNumero = (facturaNumeroPorOrden[p.id] ?? "").trim();
-    const valorFactura = valorFacturaPorOrden[p.id] ?? "";
+    const facturaNumero = (facturaNumeroPorOrden[p.id] ?? p.factura_numero ?? "").trim();
+    const valorFacturaTexto = valorFacturaPorOrden[p.id] ?? (p.valor_factura != null ? String(p.valor_factura) : "");
     // No se puede marcar instalado sin el consecutivo y el valor de la factura
     // del laboratorio: si falta, se pierde el rastro para pagarle y para la
     // liquidación de la doctora (ver caso Jerónimo Arrieta — quedó "instalado"
-    // sin esos datos y no se detectó hasta la auditoría de noviembre).
-    if (!facturaNumero || !Number(valorFactura)) {
+    // sin esos datos y no se detectó hasta la auditoría de noviembre). Ojo:
+    // un valor de $0 es válido (caso GARANTIA, sin cobro) — lo que falta
+    // validar es que el campo no esté vacío ni sea un número inválido, no
+    // que sea "falsy" (antes `!Number(valorFactura)` rechazaba el 0 por error).
+    const valorFactura = Number(valorFacturaTexto);
+    if (!facturaNumero || valorFacturaTexto.trim() === "" || Number.isNaN(valorFactura)) {
       window.alert("Para marcar instalado hace falta el consecutivo y el valor de la factura del laboratorio.");
       return;
     }
@@ -196,7 +202,7 @@ export function Consultorio() {
       mes_liquidacion: fechaInstalado,
       factura_numero: facturaNumero,
       consecutivo: facturaNumero,
-      valor_factura: Number(valorFactura),
+      valor_factura: valorFactura,
     };
     if (doctoraInstala !== p.doctora_id) {
       if (p.tipo_servicio === "reparacion") {
@@ -337,18 +343,18 @@ export function Consultorio() {
                   ))}
                 </select>
                 <input
-                  value={facturaNumeroPorOrden[p.id] ?? ""}
+                  value={facturaNumeroPorOrden[p.id] ?? p.factura_numero ?? ""}
                   onChange={(e) => setFacturaNumeroPorOrden((prev) => ({ ...prev, [p.id]: e.target.value }))}
                   placeholder="N° factura lab"
-                  title="Consecutivo de la factura del laboratorio (obligatorio)"
+                  title="Consecutivo de la factura del laboratorio (obligatorio) — ya viene de cuando se recibió, cámbialo solo si está mal"
                   className="w-24 rounded-md border border-gray-300 px-2 py-1 text-xs"
                 />
                 <input
                   type="number"
-                  value={valorFacturaPorOrden[p.id] ?? ""}
+                  value={valorFacturaPorOrden[p.id] ?? (p.valor_factura != null ? String(p.valor_factura) : "")}
                   onChange={(e) => setValorFacturaPorOrden((prev) => ({ ...prev, [p.id]: e.target.value }))}
                   placeholder="Valor factura"
-                  title="Valor de la factura del laboratorio (obligatorio)"
+                  title="Valor de la factura del laboratorio (obligatorio) — ya viene de cuando se recibió, cámbialo solo si está mal"
                   className="w-28 rounded-md border border-gray-300 px-2 py-1 text-xs"
                 />
                 <button
