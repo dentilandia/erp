@@ -1615,7 +1615,10 @@ async function loadAllEmployees(){
   try{
     const { data: perfiles, error } = await sb.from('perfiles').select('id,nombre,cargo,sede_id,rol');
     if(error) throw error;
-    for(const p of (perfiles||[])){
+    // Los usuarios externos (ej. Ruby, el laboratorio) no son personal propio
+    // y no marcan capacitación — no deben aparecer en el ranking ni en el
+    // panel de resultados del equipo.
+    for(const p of (perfiles||[]).filter(p => p.rol !== 'laboratorio')){
       const modules = await loadProgress(p.id);
       let updatedAt = null;
       Object.values(modules).forEach(m=>{ if(m && m.status==='completed'){ /* usamos ahora como aproximación si no hay fecha por módulo */ } });
