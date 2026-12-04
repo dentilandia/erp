@@ -159,6 +159,10 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   // base de datos, no en el navegador) hasta que se guarda — así no se
   // pierde al cambiar de equipo ni se mezcla entre personas distintas.
   const [forms, setForms] = useState<Record<string, FormContacto>>({});
+  // Resultado visible del último guardado de borrador de cada caso — antes
+  // se guardaba "a ciegas" (sin mostrar si falló) y si la escritura fallaba
+  // (ej. problema de red) la persona nunca se enteraba de que no quedó.
+  const [estadoBorrador, setEstadoBorrador] = useState<Record<string, "guardando" | "guardado" | "error">>({});
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [descartandoId, setDescartandoId] = useState<string | null>(null);
@@ -225,12 +229,21 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   }
 
   const formDe = (id: string) => forms[id] ?? FORM_VACIO;
+
+  async function guardarBorrador(id: string, valor: FormContacto) {
+    setEstadoBorrador((prev) => ({ ...prev, [id]: "guardando" }));
+    const { error: err } = await supabase.from("fidelizacion_casos").update({ borrador: valor }).eq("id", id);
+    setEstadoBorrador((prev) => ({ ...prev, [id]: err ? "error" : "guardado" }));
+  }
+
   const actualizarForm = (id: string, cambios: Partial<FormContacto>) => {
     const siguiente = { ...formDe(id), ...cambios };
     setForms((prev) => ({ ...prev, [id]: siguiente }));
     // Se guarda de inmediato (no con retraso): un retraso se puede perder
-    // si la persona sale de la pantalla antes de que se cumpla.
-    supabase.from("fidelizacion_casos").update({ borrador: siguiente }).eq("id", id);
+    // si la persona sale de la pantalla antes de que se cumpla. Además del
+    // guardado automático, hay un botón "Guardar progreso" para confirmarlo
+    // a la vista en cualquier momento.
+    guardarBorrador(id, siguiente);
   };
 
   async function registrar(c: Caso) {
@@ -628,13 +641,26 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                             </label>
                           </div>
                         )}
-                        <button
-                          onClick={() => registrar(c)}
-                          disabled={guardandoId === c.id}
-                          className="rounded-lg bg-[var(--acento)] text-white text-sm font-medium px-4 py-1.5 disabled:opacity-50"
-                        >
-                          {guardandoId === c.id ? "Guardando…" : "Registrar contacto"}
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => registrar(c)}
+                            disabled={guardandoId === c.id}
+                            className="rounded-lg bg-[var(--acento)] text-white text-sm font-medium px-4 py-1.5 disabled:opacity-50"
+                          >
+                            {guardandoId === c.id ? "Guardando…" : "Registrar contacto"}
+                          </button>
+                          <button
+                            onClick={() => guardarBorrador(c.id, f)}
+                            disabled={estadoBorrador[c.id] === "guardando"}
+                            className="rounded-lg border border-gray-300 text-gray-600 text-sm font-medium px-4 py-1.5 disabled:opacity-50"
+                          >
+                            {estadoBorrador[c.id] === "guardando" ? "Guardando…" : "Guardar progreso"}
+                          </button>
+                          {estadoBorrador[c.id] === "guardado" && <span className="text-xs text-emerald-600">✓ Guardado</span>}
+                          {estadoBorrador[c.id] === "error" && (
+                            <span className="text-xs font-semibold text-red-600">No se pudo guardar — revisa tu conexión</span>
+                          )}
+                        </div>
                       </div>
                     )}
 
