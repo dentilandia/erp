@@ -84,7 +84,17 @@ export const ESTADOS_CASO: Record<string, { label: string; color: string; cerrad
   seguimiento_realizado: { label: "Seguimiento realizado", color: "bg-emerald-50 text-emerald-700", cerrado: true },
   seguimiento_en_consulta: { label: "Seguimiento en consulta", color: "bg-emerald-50 text-emerald-700", cerrado: true },
   no_contesto: { label: "No contestó — cerrado", color: "bg-gray-100 text-gray-500", cerrado: true },
+  no_asistio: { label: "No asistió", color: "bg-red-100 text-red-700", cerrado: true },
+  descartado: { label: "Descartado", color: "bg-gray-200 text-gray-600", cerrado: true },
 };
+
+/** Calificación de "Seguimiento de procedimientos": cómo le fue al paciente
+ *  con el tratamiento, y cómo calificó el servicio recibido. */
+export const CALIFICACIONES = [
+  { value: "bien", label: "Bien" },
+  { value: "mal", label: "Mal" },
+  { value: "regular", label: "Regular" },
+] as const;
 
 /** Solo para mostrar registros anteriores al cambio a dos pasos (llamada → B2Chat). */
 export const MEDIOS_CONTACTO = [

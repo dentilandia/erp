@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Phone } from "lucide-react";
 import { supabase } from "../../lib/supabase";
-import { leerBorradores, guardarBorradores } from "../../lib/borradores";
 import { today } from "../../lib/format";
 import { useAuth } from "../../auth/AuthContext";
 import {
+  CALIFICACIONES,
   ESTADOS_CASO,
   LISTAS_FIDELIZACION,
   MEDIOS_CONTACTO,
@@ -33,6 +33,8 @@ interface Caso {
   inasistencias: number;
   cerrado_en: string | null;
   cerrado_por_nombre: string | null;
+  motivo_descarte: string | null;
+  borrador: Partial<FormContacto> | null;
   pacientes: { nombre: string; telefono: string | null } | null;
   doctoras: { nombre: string } | null;
 }
@@ -49,6 +51,8 @@ interface Contacto {
   observacion: string | null;
   resultado: string;
   proximo_contacto: string | null;
+  seguimiento_tratamiento: string | null;
+  calificacion_servicio: string | null;
   registrado_por_nombre: string | null;
   created_at: string;
 }
@@ -67,6 +71,10 @@ interface FormContacto {
   fechaCita: string;
   // Presupuestos y Sedación: el paciente ya tiene cita agendada (cierra el caso).
   yaTieneCita: boolean;
+  // Solo Seguimiento de procedimientos: cómo le fue con el tratamiento y
+  // cómo calificó el servicio recibido.
+  seguimientoTratamiento: string;
+  calificacionServicio: string;
 }
 
 /** Listas con la casilla "Ya tiene cita agendada". */
@@ -82,6 +90,8 @@ const FORM_VACIO: FormContacto = {
   fechaConsulta: "",
   fechaCita: "",
   yaTieneCita: false,
+  seguimientoTratamiento: "",
+  calificacionServicio: "",
 };
 
 function fechaCorta(d: string): string {
@@ -141,28 +151,39 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   const lista = LISTAS_FIDELIZACION.find((l) => l.tipo === tipo)!;
   const [casos, setCasos] = useState<Caso[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [filtro, setFiltro] = useState<"hoy" | "abiertos" | "vencidos" | "cerrados" | "todos">("abiertos");
+  const [filtro, setFiltro] = useState<"hoy" | "abiertos" | "vencidos" | "no_asistio" | "descartados" | "cerrados" | "todos">("abiertos");
   const [busqueda, setBusqueda] = useState("");
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
   const [contactos, setContactos] = useState<Record<string, Contacto[]>>({});
-  // Lo escrito en cada paciente queda como borrador hasta que se guarda.
-  const claveBorradores = `servicio-cliente-borradores-fidelizacion-${sedeId}`;
-  const [forms, setForms] = useState<Record<string, FormContacto>>(() => leerBorradores<FormContacto>(claveBorradores));
-  useEffect(() => {
-    guardarBorradores(claveBorradores, forms);
-  }, [forms, claveBorradores]);
+  // Lo escrito en cada paciente queda como borrador en su propio caso (en la
+  // base de datos, no en el navegador) hasta que se guarda — así no se
+  // pierde al cambiar de equipo ni se mezcla entre personas distintas.
+  const [forms, setForms] = useState<Record<string, FormContacto>>({});
+  const timersBorrador = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [descartandoId, setDescartandoId] = useState<string | null>(null);
+  const [motivoDescarte, setMotivoDescarte] = useState("");
 
   async function cargar() {
     setCargando(true);
     const { data } = await supabase
       .from("fidelizacion_casos")
-      .select("id, tipo, fecha_atencion, fecha_limite, detalle, estado, proximo_contacto, fecha_consulta, fecha_cita, asistio_fecha, reabierto_desde, inasistencias, cerrado_en, cerrado_por_nombre, pacientes(nombre, telefono), doctoras(nombre)")
+      .select(
+        "id, tipo, fecha_atencion, fecha_limite, detalle, estado, proximo_contacto, fecha_consulta, fecha_cita, asistio_fecha, reabierto_desde, inasistencias, cerrado_en, cerrado_por_nombre, motivo_descarte, borrador, pacientes(nombre, telefono), doctoras(nombre)",
+      )
       .eq("sede_id", sedeId)
       .eq("tipo", tipo)
       .order("fecha_atencion", { ascending: true });
-    setCasos((data as unknown as Caso[]) ?? []);
+    const filas = (data as unknown as Caso[]) ?? [];
+    setCasos(filas);
+    setForms((prev) => {
+      const next = { ...prev };
+      for (const c of filas) {
+        if (c.borrador && !next[c.id]) next[c.id] = { ...FORM_VACIO, ...c.borrador };
+      }
+      return next;
+    });
     setCargando(false);
   }
 
@@ -176,7 +197,9 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   async function cargarContactos(id: string) {
     const { data } = await supabase
       .from("fidelizacion_seguimientos")
-      .select("id, fecha_contacto, medio, llamo, b2chat, fecha_consulta, fecha_cita, ya_tenia_cita, observacion, resultado, proximo_contacto, registrado_por_nombre, created_at")
+      .select(
+        "id, fecha_contacto, medio, llamo, b2chat, fecha_consulta, fecha_cita, ya_tenia_cita, observacion, resultado, proximo_contacto, seguimiento_tratamiento, calificacion_servicio, registrado_por_nombre, created_at",
+      )
       .eq("caso_id", id)
       .order("created_at", { ascending: false });
     setContactos((prev) => ({ ...prev, [id]: (data as Contacto[]) ?? [] }));
@@ -203,8 +226,16 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   }
 
   const formDe = (id: string) => forms[id] ?? FORM_VACIO;
-  const actualizarForm = (id: string, cambios: Partial<FormContacto>) =>
-    setForms((prev) => ({ ...prev, [id]: { ...formDe(id), ...cambios } }));
+  const actualizarForm = (id: string, cambios: Partial<FormContacto>) => {
+    const siguiente = { ...formDe(id), ...cambios };
+    setForms((prev) => ({ ...prev, [id]: siguiente }));
+    // Se guarda en la base de datos con un pequeño retraso (no en cada tecla)
+    // para no disparar una escritura por cada cambio.
+    clearTimeout(timersBorrador.current[id]);
+    timersBorrador.current[id] = setTimeout(() => {
+      supabase.from("fidelizacion_casos").update({ borrador: siguiente }).eq("id", id);
+    }, 600);
+  };
 
   async function registrar(c: Caso) {
     const f = formDe(c.id);
@@ -235,9 +266,16 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
         setError('Con "Volver a contactar" pon la fecha en que te comprometiste a contactarlo.');
         return;
       }
+      if (tipo === "seguimiento_procedimiento" && f.resultado === "seguimiento_realizado") {
+        if (!f.seguimientoTratamiento || !f.calificacionServicio) {
+          setError('Con "Seguimiento realizado" hace falta decir cómo le fue con el tratamiento y cómo calificó el servicio.');
+          return;
+        }
+      }
     }
     setError(null);
     setGuardandoId(c.id);
+    const esSeguimientoRealizado = tipo === "seguimiento_procedimiento" && !f.yaTieneCita && !f.enConsulta && f.resultado === "seguimiento_realizado";
     const { error: err } = await supabase.from("fidelizacion_seguimientos").insert({
       caso_id: c.id,
       sede_id: sedeId,
@@ -249,6 +287,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       fecha_consulta: !f.yaTieneCita && f.enConsulta ? f.fechaConsulta : null,
       fecha_cita: f.yaTieneCita || (!f.enConsulta && f.resultado === "agendo_cita") ? f.fechaCita : null,
       ya_tenia_cita: f.yaTieneCita,
+      seguimiento_tratamiento: esSeguimientoRealizado ? f.seguimientoTratamiento : null,
+      calificacion_servicio: esSeguimientoRealizado ? f.calificacionServicio : null,
       registrado_por: perfil?.id ?? null,
       registrado_por_nombre: perfil?.nombre ?? null,
     });
@@ -257,12 +297,49 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       setError(`No se pudo registrar: ${err.message}`);
       return;
     }
+    clearTimeout(timersBorrador.current[c.id]);
     setForms((prev) => {
       const next = { ...prev };
       delete next[c.id];
       return next;
     });
+    await supabase.from("fidelizacion_casos").update({ borrador: null }).eq("id", c.id);
     await Promise.all([cargar(), cargarContactos(c.id)]);
+    onCambio();
+  }
+
+  async function descartar(c: Caso) {
+    if (!motivoDescarte.trim()) {
+      setError("Escribe el motivo del descarte.");
+      return;
+    }
+    setError(null);
+    setGuardandoId(c.id);
+    const { error: err } = await supabase
+      .from("fidelizacion_casos")
+      .update({
+        estado: "descartado",
+        motivo_descarte: motivoDescarte.trim(),
+        cerrado_en: new Date().toISOString(),
+        cerrado_por: perfil?.id ?? null,
+        cerrado_por_nombre: perfil?.nombre ?? null,
+        borrador: null,
+      })
+      .eq("id", c.id);
+    setGuardandoId(null);
+    if (err) {
+      setError(`No se pudo descartar: ${err.message}`);
+      return;
+    }
+    setDescartandoId(null);
+    setMotivoDescarte("");
+    clearTimeout(timersBorrador.current[c.id]);
+    setForms((prev) => {
+      const next = { ...prev };
+      delete next[c.id];
+      return next;
+    });
+    await cargar();
     onCambio();
   }
 
@@ -273,6 +350,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       if (filtro === "hoy" && !esParaHoy(c, hoy)) return false;
       if (filtro === "abiertos" && cerrado) return false;
       if (filtro === "vencidos" && (cerrado || c.estado !== "pendiente" || c.fecha_limite >= hoy)) return false;
+      if (filtro === "no_asistio" && c.estado !== "no_asistio") return false;
+      if (filtro === "descartados" && c.estado !== "descartado") return false;
       if (filtro === "cerrados" && !cerrado) return false;
       if (q && !(c.pacientes?.nombre ?? "").toLowerCase().includes(q) && !(c.pacientes?.telefono ?? "").includes(q)) return false;
       return true;
@@ -284,6 +363,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       hoy: casos.filter((c) => esParaHoy(c, hoy)).length,
       abiertos: casos.filter((c) => !ESTADOS_CASO[c.estado]?.cerrado).length,
       vencidos: casos.filter((c) => c.estado === "pendiente" && c.fecha_limite < hoy).length,
+      no_asistio: casos.filter((c) => c.estado === "no_asistio").length,
+      descartados: casos.filter((c) => c.estado === "descartado").length,
       cerrados: casos.filter((c) => ESTADOS_CASO[c.estado]?.cerrado).length,
     }),
     [casos, hoy],
@@ -293,6 +374,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
     { value: "hoy", label: `Para hoy (${conteo.hoy})` },
     { value: "abiertos", label: `Abiertos (${conteo.abiertos})` },
     { value: "vencidos", label: `Vencidos (${conteo.vencidos})` },
+    { value: "no_asistio", label: `No asistió (${conteo.no_asistio})` },
+    { value: "descartados", label: `Descartados (${conteo.descartados})` },
     { value: "cerrados", label: `Cerrados (${conteo.cerrados})` },
     { value: "todos", label: "Todos" },
   ];
@@ -383,6 +466,7 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                       Atención {c.fecha_atencion} · {c.doctoras?.nombre ?? "—"}
                       {c.detalle ? ` · ${c.detalle}` : ""}
                       {c.estado === "seguimiento_en_consulta" && c.fecha_consulta ? ` · consulta el ${fechaCorta(c.fecha_consulta)}` : ""}
+                      {c.estado === "descartado" && c.motivo_descarte ? ` · motivo: ${c.motivo_descarte}` : ""}
                       {est?.cerrado && c.cerrado_por_nombre ? ` · cerrado por ${c.cerrado_por_nombre}` : ""}
                     </p>
                   </div>
@@ -513,6 +597,40 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                             )}
                           </div>
                         )}
+                        {tipo === "seguimiento_procedimiento" && !f.enConsulta && !f.yaTieneCita && f.resultado === "seguimiento_realizado" && (
+                          <div className="flex flex-wrap gap-2">
+                            <label className="flex items-center gap-1 text-xs text-gray-600">
+                              Seguimiento tratamiento
+                              <select
+                                value={f.seguimientoTratamiento}
+                                onChange={(e) => actualizarForm(c.id, { seguimientoTratamiento: e.target.value })}
+                                className="rounded-lg border border-gray-300 px-2 py-1 text-sm bg-white"
+                              >
+                                <option value="">…</option>
+                                {CALIFICACIONES.map((op) => (
+                                  <option key={op.value} value={op.value}>
+                                    {op.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="flex items-center gap-1 text-xs text-gray-600">
+                              Calificación del servicio
+                              <select
+                                value={f.calificacionServicio}
+                                onChange={(e) => actualizarForm(c.id, { calificacionServicio: e.target.value })}
+                                className="rounded-lg border border-gray-300 px-2 py-1 text-sm bg-white"
+                              >
+                                <option value="">…</option>
+                                {CALIFICACIONES.map((op) => (
+                                  <option key={op.value} value={op.value}>
+                                    {op.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        )}
                         <textarea
                           value={f.observacion}
                           onChange={(e) => actualizarForm(c.id, { observacion: e.target.value })}
@@ -527,6 +645,45 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                         >
                           {guardandoId === c.id ? "Guardando…" : "Registrar contacto"}
                         </button>
+                      </div>
+                    )}
+
+                    {!est?.cerrado && (
+                      <div>
+                        {descartandoId === c.id ? (
+                          <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
+                            <p className="text-xs font-semibold text-red-700">Descartar este caso</p>
+                            <textarea
+                              value={motivoDescarte}
+                              onChange={(e) => setMotivoDescarte(e.target.value)}
+                              placeholder="Motivo (ej. el paciente se fue del país, número equivocado…)"
+                              rows={2}
+                              className="w-full rounded-lg border border-red-300 px-3 py-2 text-sm"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => descartar(c)}
+                                disabled={guardandoId === c.id}
+                                className="rounded-lg bg-red-600 text-white text-sm font-medium px-4 py-1.5 disabled:opacity-50"
+                              >
+                                {guardandoId === c.id ? "Guardando…" : "Confirmar descarte"}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setDescartandoId(null);
+                                  setMotivoDescarte("");
+                                }}
+                                className="text-sm text-gray-500"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button onClick={() => setDescartandoId(c.id)} className="text-xs text-red-500 hover:text-red-700">
+                            Descartar este caso…
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -555,6 +712,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                                         }`}
                                 </span>
                                 {k.proximo_contacto ? ` · volver a contactar el ${k.proximo_contacto}` : ""}
+                                {k.seguimiento_tratamiento ? ` · tratamiento: ${CALIFICACIONES.find((o) => o.value === k.seguimiento_tratamiento)?.label ?? k.seguimiento_tratamiento}` : ""}
+                                {k.calificacion_servicio ? ` · servicio: ${CALIFICACIONES.find((o) => o.value === k.calificacion_servicio)?.label ?? k.calificacion_servicio}` : ""}
                                 {k.registrado_por_nombre ? ` · ${k.registrado_por_nombre}` : ""}
                               </p>
                               {k.observacion && <p className="text-gray-700">{k.observacion}</p>}
