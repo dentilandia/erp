@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Phone } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { today } from "../../lib/format";
@@ -159,7 +159,6 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   // base de datos, no en el navegador) hasta que se guarda — así no se
   // pierde al cambiar de equipo ni se mezcla entre personas distintas.
   const [forms, setForms] = useState<Record<string, FormContacto>>({});
-  const timersBorrador = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [descartandoId, setDescartandoId] = useState<string | null>(null);
@@ -229,12 +228,9 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
   const actualizarForm = (id: string, cambios: Partial<FormContacto>) => {
     const siguiente = { ...formDe(id), ...cambios };
     setForms((prev) => ({ ...prev, [id]: siguiente }));
-    // Se guarda en la base de datos con un pequeño retraso (no en cada tecla)
-    // para no disparar una escritura por cada cambio.
-    clearTimeout(timersBorrador.current[id]);
-    timersBorrador.current[id] = setTimeout(() => {
-      supabase.from("fidelizacion_casos").update({ borrador: siguiente }).eq("id", id);
-    }, 600);
+    // Se guarda de inmediato (no con retraso): un retraso se puede perder
+    // si la persona sale de la pantalla antes de que se cumpla.
+    supabase.from("fidelizacion_casos").update({ borrador: siguiente }).eq("id", id);
   };
 
   async function registrar(c: Caso) {
@@ -266,16 +262,12 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
         setError('Con "Volver a contactar" pon la fecha en que te comprometiste a contactarlo.');
         return;
       }
-      if (tipo === "seguimiento_procedimiento" && f.resultado === "seguimiento_realizado") {
-        if (!f.seguimientoTratamiento || !f.calificacionServicio) {
-          setError('Con "Seguimiento realizado" hace falta decir cómo le fue con el tratamiento y cómo calificó el servicio.');
-          return;
-        }
-      }
     }
     setError(null);
     setGuardandoId(c.id);
-    const esSeguimientoRealizado = tipo === "seguimiento_procedimiento" && !f.yaTieneCita && !f.enConsulta && f.resultado === "seguimiento_realizado";
+    // Seguimiento de procedimientos: se guardan si se alcanzaron a diligenciar,
+    // sin importar cuál haya sido el resultado del contacto (son opcionales).
+    const aplicaCalificaciones = tipo === "seguimiento_procedimiento" && !f.yaTieneCita && !f.enConsulta;
     const { error: err } = await supabase.from("fidelizacion_seguimientos").insert({
       caso_id: c.id,
       sede_id: sedeId,
@@ -287,8 +279,8 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       fecha_consulta: !f.yaTieneCita && f.enConsulta ? f.fechaConsulta : null,
       fecha_cita: f.yaTieneCita || (!f.enConsulta && f.resultado === "agendo_cita") ? f.fechaCita : null,
       ya_tenia_cita: f.yaTieneCita,
-      seguimiento_tratamiento: esSeguimientoRealizado ? f.seguimientoTratamiento : null,
-      calificacion_servicio: esSeguimientoRealizado ? f.calificacionServicio : null,
+      seguimiento_tratamiento: aplicaCalificaciones ? f.seguimientoTratamiento || null : null,
+      calificacion_servicio: aplicaCalificaciones ? f.calificacionServicio || null : null,
       registrado_por: perfil?.id ?? null,
       registrado_por_nombre: perfil?.nombre ?? null,
     });
@@ -297,7 +289,6 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
       setError(`No se pudo registrar: ${err.message}`);
       return;
     }
-    clearTimeout(timersBorrador.current[c.id]);
     setForms((prev) => {
       const next = { ...prev };
       delete next[c.id];
@@ -333,7 +324,6 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
     }
     setDescartandoId(null);
     setMotivoDescarte("");
-    clearTimeout(timersBorrador.current[c.id]);
     setForms((prev) => {
       const next = { ...prev };
       delete next[c.id];
@@ -597,8 +587,15 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                             )}
                           </div>
                         )}
-                        {tipo === "seguimiento_procedimiento" && !f.enConsulta && !f.yaTieneCita && f.resultado === "seguimiento_realizado" && (
-                          <div className="flex flex-wrap gap-2">
+                        <textarea
+                          value={f.observacion}
+                          onChange={(e) => actualizarForm(c.id, { observacion: e.target.value })}
+                          placeholder="¿Qué dijo el paciente?"
+                          rows={2}
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        />
+                        {tipo === "seguimiento_procedimiento" && !f.enConsulta && !f.yaTieneCita && (
+                          <div className="flex flex-wrap gap-3">
                             <label className="flex items-center gap-1 text-xs text-gray-600">
                               Seguimiento tratamiento
                               <select
@@ -631,13 +628,6 @@ export function FidelizacionLista({ sedeId, tipo, onCambio }: { sedeId: string; 
                             </label>
                           </div>
                         )}
-                        <textarea
-                          value={f.observacion}
-                          onChange={(e) => actualizarForm(c.id, { observacion: e.target.value })}
-                          placeholder="¿Qué dijo el paciente?"
-                          rows={2}
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                        />
                         <button
                           onClick={() => registrar(c)}
                           disabled={guardandoId === c.id}
