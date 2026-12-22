@@ -1159,6 +1159,10 @@ export function Asistencia() {
   const [notaOriginal, setNotaOriginal] = useState("");
   const [esCompensado, setEsCompensado] = useState(false);
   const [esCompensadoOriginal, setEsCompensadoOriginal] = useState(false);
+  // Minutos de faltante del día (para un día con marcas reales) — valor
+  // neutral: todavía no se sabe si queda compensado o descontado, eso
+  // depende de si se autoriza una hora de entrada/salida más abajo.
+  const [minutosFaltanteDia, setMinutosFaltanteDia] = useState(0);
   // Hora en la que admin autoriza puntualmente que empiece a contar la
   // jornada ese día (ej. reunión desde las 8am, alguien autorizado a
   // entrar a las 10am) — llegar antes de esto no suma horas de más.
@@ -1321,6 +1325,7 @@ export function Asistencia() {
     setNotaOriginal(nota?.nota ?? "");
     setEsCompensado(minutosCompensados > 0);
     setEsCompensadoOriginal(minutosCompensados > 0);
+    setMinutosFaltanteDia(minutosCompensados);
     // Si ese día no hay llegada y salida cargadas todavía, "compensado" no se
     // pudo calcular solo — lo que haya guardado es el estimado escrito a mano.
     const hayLlegadaYSalida = marcas.some((m) => m.tipo === "llegada") && marcas.some((m) => m.tipo === "salida");
@@ -2601,9 +2606,24 @@ export function Asistencia() {
               // con marcas reales, esto es solo informativo — usa "Hora de
               // entrada/salida autorizada" abajo para decidir cuánto de ese
               // faltante se perdona.
+              //
+              // Sin ninguna autorización puesta, el faltante completo cae
+              // sin perdonar (Ingreso/Finalización jornada) — ahí sí se
+              // puede decir con seguridad que es un descuento por llegar
+              // tarde o salir temprano, no algo "compensado". Con alguna
+              // autorización puesta, una parte (o todo) sí queda perdonada,
+              // así que ahí se deja la palabra neutral.
               <p className="text-xs text-gray-500 mt-2">
-                Faltante de este día: {esCompensado ? "ya tiene algo guardado (se recalcula solo)" : "ninguno"} — se
-                calcula automáticamente contra las horas reales, no hace falta marcar nada acá.
+                {minutosFaltanteDia <= 0 ? (
+                  "Sin faltante este día."
+                ) : horaEntradaAutorizada || horaSalidaAutorizada ? (
+                  <>Faltante de este día: {minutosFaltanteDia} min — se reparte solo entre compensado y descontado según la autorización de arriba/abajo.</>
+                ) : (
+                  <>
+                    Tiempo descontado por llegar tarde o salir temprano sin autorizar: {minutosFaltanteDia} min. Si
+                    quieres perdonar parte o todo, pon una hora autorizada abajo.
+                  </>
+                )}
               </p>
             ) : (
               <>
