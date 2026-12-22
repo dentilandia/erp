@@ -2586,38 +2586,57 @@ export function Asistencia() {
                 {guardandoAdmin ? "Guardando…" : "Guardar"}
               </button>
             </div>
-            <label className="flex items-center gap-2 text-sm mt-2">
-              <input type="checkbox" checked={esCompensado} onChange={(e) => setEsCompensado(e.target.checked)} />
-              Compensado de tiempo
-            </label>
-            <p className="text-xs text-gray-400 mt-1">
-              Para un día que YA tiene llegada y salida marcadas, el faltante se calcula solo en el reporte — no hace
-              falta marcar esto; usa "Hora de entrada/salida autorizada" abajo para decidir cuánto de ese faltante se
-              perdona. Esto solo hace falta si TODAVÍA no hay marcas ese día (lo estás programando de un día para
-              otro) y ya sabes que va a tener un faltante que compensar: marca esto, escribe el estimado abajo y toca
-              "Guardar" — en cuanto la persona marque, se recalcula solo contra las horas reales.
-            </p>
-            {esCompensado &&
-              !(marcasPersona.some((m) => m.tipo === "llegada") && marcasPersona.some((m) => m.tipo === "salida")) && (
-                <div className="mt-2">
-                  <label className="block text-xs font-medium text-gray-500 mb-1">
-                    Minutos aproximados a compensar (todavía no hay llegada y salida cargadas ese día — ej. lo estás
-                    programando desde el día anterior)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={minutosCompensadoManual}
-                    onChange={(e) => setMinutosCompensadoManual(e.target.value)}
-                    placeholder="Ej. 60"
-                    className="w-28 rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                  />
-                  <p className="text-xs text-gray-400 mt-1">
-                    En cuanto la persona marque llegada y salida ese día, este número se recalcula solo contra las
-                    horas reales — no hay que volver a corregirlo a mano.
-                  </p>
-                </div>
-              )}
+            {marcasPersona.some((m) => m.tipo === "llegada") && marcasPersona.some((m) => m.tipo === "salida") ? (
+              // Ya hay llegada y salida reales ese día — el faltante se
+              // calcula y se guarda solo (recalcularCompensadoDia), sin que
+              // nadie tenga que marcar nada. Antes esto se mostraba igual
+              // como una casilla "Compensado de tiempo" que aparecía
+              // marcada sola apenas había cualquier faltante (aunque nadie
+              // lo hubiera autorizado) — confundía, parecía un chulo que
+              // "alguien marcó" sin haber hecho nada, y si alguien lo
+              // desmarcaba y le daba Guardar, borraba el faltante calculado
+              // de la base de datos (aunque el reporte semanal lo recalcula
+              // solo de nuevo la próxima vez que se abra este día, por eso
+              // nunca llegó a afectar la liquidación). Ahora, para un día
+              // con marcas reales, esto es solo informativo — usa "Hora de
+              // entrada/salida autorizada" abajo para decidir cuánto de ese
+              // faltante se perdona.
+              <p className="text-xs text-gray-500 mt-2">
+                Faltante de este día: {esCompensado ? "ya tiene algo guardado (se recalcula solo)" : "ninguno"} — se
+                calcula automáticamente contra las horas reales, no hace falta marcar nada acá.
+              </p>
+            ) : (
+              <>
+                <label className="flex items-center gap-2 text-sm mt-2">
+                  <input type="checkbox" checked={esCompensado} onChange={(e) => setEsCompensado(e.target.checked)} />
+                  Compensado de tiempo
+                </label>
+                <p className="text-xs text-gray-400 mt-1">
+                  Todavía no hay llegada y salida cargadas ese día (lo estás programando de un día para otro) y ya
+                  sabes que va a tener un faltante que compensar: marca esto, escribe el estimado abajo y toca
+                  "Guardar" — en cuanto la persona marque, se recalcula solo contra las horas reales.
+                </p>
+                {esCompensado && (
+                  <div className="mt-2">
+                    <label className="block text-xs font-medium text-gray-500 mb-1">
+                      Minutos aproximados a compensar
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={minutosCompensadoManual}
+                      onChange={(e) => setMinutosCompensadoManual(e.target.value)}
+                      placeholder="Ej. 60"
+                      className="w-28 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    />
+                    <p className="text-xs text-gray-400 mt-1">
+                      En cuanto la persona marque llegada y salida ese día, este número se recalcula solo contra las
+                      horas reales — no hay que volver a corregirlo a mano.
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
             <div className="mt-2">
               <label className="block text-xs font-medium text-gray-500 mb-1">
                 Hora de entrada autorizada ese día (si es distinta a la normal — ej. reunión desde las 8am, o alguien
