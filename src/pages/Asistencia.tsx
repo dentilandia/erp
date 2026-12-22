@@ -2973,14 +2973,21 @@ export function Asistencia() {
               // saldo que trajo del período anterior — así "Saldo restante"
               // sí baja a medida que se usa el tiempo a favor, en vez de
               // quedarse fijo hasta que se cierre el período.
-              const compensadoEstePeriodo = fila.semanas.reduce((a, s) => a + s.minutosCompensados, 0) / 60;
+              // Ojo: filtrar por cuentaParaEsteMes — si no, la semana que ya
+              // se pagó en el corte anterior (se muestra atenuada, "se paga
+              // el período anterior") se vuelve a sumar aquí, inflando
+              // Compensadas/Ingreso y por lo tanto Saldo restante y
+              // Liquidación. "Horas extra del período" (fila.totalHorasExtra)
+              // ya filtraba bien; estas tres sumas eran las que faltaban.
+              const semanasDeEstePeriodo = fila.semanas.filter((s) => s.cuentaParaEsteMes);
+              const compensadoEstePeriodo = semanasDeEstePeriodo.reduce((a, s) => a + s.minutosCompensados, 0) / 60;
               const saldoRestante = persona ? persona.saldoAnterior - compensadoEstePeriodo : 0;
               // Ingreso: tardanzas SIN autorización puntual — se resta aparte,
               // solo hasta la Liquidación (no baja el "Saldo restante" en
               // vivo, que sigue siendo estrictamente saldo anterior menos lo
               // compensado con autorización).
-              const ingresoEntradaEstePeriodo = fila.semanas.reduce((a, s) => a + s.minutosIngresoEntrada, 0) / 60;
-              const ingresoSalidaEstePeriodo = fila.semanas.reduce((a, s) => a + s.minutosIngresoSalida, 0) / 60;
+              const ingresoEntradaEstePeriodo = semanasDeEstePeriodo.reduce((a, s) => a + s.minutosIngresoEntrada, 0) / 60;
+              const ingresoSalidaEstePeriodo = semanasDeEstePeriodo.reduce((a, s) => a + s.minutosIngresoSalida, 0) / 60;
               const ingresoEstePeriodo = ingresoEntradaEstePeriodo + ingresoSalidaEstePeriodo;
               const liquidacion = saldoRestante + fila.totalHorasExtra - ingresoEstePeriodo;
               return (
